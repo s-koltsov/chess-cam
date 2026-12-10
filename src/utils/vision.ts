@@ -22,20 +22,24 @@ export function rgbaToGrayscale(data: Uint8ClampedArray, width: number, height: 
 function scoreCheckerboardRegion(
   gray: Uint8Array,
   frameWidth: number,
+  frameHeight: number,
   bounds: BoardBounds
 ): number {
   const cellW = bounds.width / 8;
   const cellH = bounds.height / 8;
   if (cellW < 6 || cellH < 6) return 0;
 
-  // Sample inner 40% of each of the 64 squares (avoids piece borders/edges)
+  // 1. Sample inner 40% of each of the 64 squares + intra-square uniformity on middle ranks
   const means = new Float32Array(64);
+  let intraMadSum = 0;
+  let intraMadCount = 0;
+
   for (let r = 0; r < 8; r++) {
     for (let c = 0; c < 8; c++) {
-      const sx0 = Math.floor(bounds.x + (c + 0.3) * cellW);
-      const sx1 = Math.max(sx0 + 1, Math.floor(bounds.x + (c + 0.7) * cellW));
-      const sy0 = Math.floor(bounds.y + (r + 0.3) * cellH);
-      const sy1 = Math.max(sy0 + 1, Math.floor(bounds.y + (r + 0.7) * cellH));
+      const sx0 = Math.max(0, Math.floor(bounds.x + (c + 0.3) * cellW));
+      const sx1 = Math.min(frameWidth, Math.max(sx0 + 1, Math.floor(bounds.x + (c + 0.7) * cellW)));
+      const sy0 = Math.max(0, Math.floor(bounds.y + (r + 0.3) * cellH));
+      const sy1 = Math.min(frameHeight, Math.max(sy0 + 1, Math.floor(bounds.y + (r + 0.7) * cellH)));
 
       let sum = 0;
       let count = 0;
@@ -46,12 +50,22 @@ function scoreCheckerboardRegion(
           count++;
         }
       }
-      means[r * 8 + c] = count > 0 ? sum / count : 0;
+      const mean = count > 0 ? sum / count : 0;
+      means[r * 8 + c] = mean;
+
+      if (r >= 2 && r <= 5 && count > 0) {
+        for (let y = sy0; y < sy1; y++) {
+          const rowOffset = y * frameWidth;
+          for (let x = sx0; x < sx1; x++) {
+            intraMadSum += Math.abs(gray[rowOffset + x] - mean);
+            intraMadCount++;
+          }
+        }
+      }
     }
   }
 
-  // In a real chessboard, empty middle ranks (ranks 3..6, rows 2..5) have crisp alternating parity,
-  // and even occupied outer ranks keep strong square contrast on corners/edges.
+  // 2. Measure alternating square parity & contrast
   let parityMatches = 0;
   let totalPairs = 0;
   let contrastSum = 0;
@@ -79,7 +93,7 @@ function scoreCheckerboardRegion(
     }
   }
 
-  // Also check diagonal same-color consistency on middle ranks (rows 2..5)
+  // 3. Diagonal same-color consistency on middle ranks
   let diagConsistency = 0;
   let diagCount = 0;
   for (let r = 2; r < 5; r++) {
@@ -90,14 +104,145 @@ function scoreCheckerboardRegion(
     }
   }
 
+  // 4. Grid-line edge alignment: true 8x8 boundaries place internal seams directly on square transitions,
+  // while shrunk/shifted sub-grids cut across uniform square centers.
+  let seamGradSum = 0;
+  let seamSamples = 0;
+  let centerGradSum = 0;
+  let centerSamples = 0;
+
+  for (let k = 1; k <= 7; k++) {
+    const gx = Math.round(bounds.x + k * cellW);
+    const cx = Math.round(bounds.x + (k - 0.5) * cellW);
+    for (let r = 2; r <= 5; r++) {
+      const y0 = Math.max(1, Math.floor(bounds.y + (r + 0.25) * cellH));
+      const y1 = Math.min(frameHeight - 1, Math.floor(bounds.y + (r + 0.75) * cellH));
+      for (let y = y0; y < y1; y += 2) {
+        const rowOffset = y * frameWidth;
+        if (gx >= 1 && gx + 1 < frameWidth) {
+          seamGradSum += Math.abs(gray[rowOffset + gx + 1] - gray[rowOffset + gx - 1]);
+          seamSamples++;
+        }
+        if (cx >= 1 && cx + 1 < frameWidth) {
+          centerGradSum += Math.abs(gray[rowOffset + cx + 1] - gray[rowOffset + cx - 1]);
+          centerSamples++;
+        }
+      }
+    }
+  }
+
+  for (const k of [2, 3, 4, 5, 6]) {
+    const gy = Math.round(bounds.y + k * cellH);
+    const cy = Math.round(bounds.y + (k - 0.5) * cellH);
+    for (let c = 0; c < 8; c++) {
+      const x0 = Math.max(1, Math.floor(bounds.x + (c + 0.25) * cellW));
+      const x1 = Math.min(frameWidth - 1, Math.floor(bounds.x + (c + 0.75) * cellW));
+      for (let x = x0; x < x1; x += 2) {
+        if (gy >= 1 && gy + 1 < frameHeight) {
+          seamGradSum += Math.abs(gray[(gy + 1) * frameWidth + x] - gray[(gy - 1) * frameWidth + x]);
+          seamSamples++;
+        }
+        if (cy >= 1 && cy + 1 < frameHeight) {
+          centerGradSum += Math.abs(gray[(cy + 1) * frameWidth + x] - gray[(cy - 1) * frameWidth + x]);
+          centerSamples++;
+        }
+      }
+    }
+  }
+
+  // 5. Outer border framing check (left/right on middle ranks r=2..5, top/bottom on outer strips of c=0..7):
+  // Inside edge strips must alternate light/dark, while outside (-0.3*cell / 8.3*cell) is frame/tabletop.
+  let borderFrameScore = 0;
+  let borderChecks = 0;
+  const samplePatchMean = (px: number, py: number): number | null => {
+    const ix = Math.round(px);
+    const iy = Math.round(py);
+    if (ix < 1 || ix + 1 >= frameWidth || iy < 1 || iy + 1 >= frameHeight) return null;
+    let s = 0;
+    for (let dy = -1; dy <= 1; dy++) {
+      const ro = (iy + dy) * frameWidth;
+      for (let dx = -1; dx <= 1; dx++) {
+        s += gray[ro + ix + dx];
+      }
+    }
+    return s / 9;
+  };
+
+  for (const inRatio of [0.12, 7.88]) {
+    const px = bounds.x + inRatio * cellW;
+    for (let r = 2; r < 5; r++) {
+      const m1 = samplePatchMean(px, bounds.y + (r + 0.5) * cellH);
+      const m2 = samplePatchMean(px, bounds.y + (r + 1.5) * cellH);
+      if (m1 !== null && m2 !== null) {
+        borderChecks++;
+        if (Math.abs(m1 - m2) > 16) borderFrameScore++;
+      }
+    }
+  }
+  for (const outRatio of [-0.3, 8.3]) {
+    const px = bounds.x + outRatio * cellW;
+    for (let r = 2; r < 5; r++) {
+      const m1 = samplePatchMean(px, bounds.y + (r + 0.5) * cellH);
+      const m2 = samplePatchMean(px, bounds.y + (r + 1.5) * cellH);
+      if (m1 !== null && m2 !== null) {
+        borderChecks++;
+        if (Math.abs(m1 - m2) < 16) borderFrameScore++;
+      }
+    }
+  }
+  for (const inRatioY of [0.08, 7.92]) {
+    const py = bounds.y + inRatioY * cellH;
+    for (let c = 0; c < 7; c++) {
+      const m1 = samplePatchMean(bounds.x + (c + 0.25) * cellW, py);
+      const m2 = samplePatchMean(bounds.x + (c + 1.25) * cellW, py);
+      if (m1 !== null && m2 !== null) {
+        borderChecks++;
+        if (Math.abs(m1 - m2) > 16) borderFrameScore++;
+      }
+    }
+  }
+  for (const outRatioY of [-0.3, 8.3]) {
+    const py = bounds.y + outRatioY * cellH;
+    for (let c = 0; c < 7; c++) {
+      const m1 = samplePatchMean(bounds.x + (c + 0.25) * cellW, py);
+      const m2 = samplePatchMean(bounds.x + (c + 1.25) * cellW, py);
+      if (m1 !== null && m2 !== null) {
+        borderChecks++;
+        if (Math.abs(m1 - m2) < 16) borderFrameScore++;
+      }
+    }
+  }
+
   if (totalPairs === 0 || diagCount === 0) return 0;
 
   const edgeRatio = parityMatches / totalPairs;
   const meanContrast = contrastSum / totalPairs;
   const diagRatio = diagConsistency / diagCount;
-
   const contrastFactor = Math.min(1, meanContrast / 38);
-  return Math.max(0, Math.min(1, edgeRatio * 0.55 + diagRatio * 0.25 + contrastFactor * 0.2));
+
+  const avgIntraMad = intraMadCount > 0 ? intraMadSum / intraMadCount : 40;
+  const uniformityScore = Math.max(0, Math.min(1, 1 - avgIntraMad / 35));
+
+  const avgSeamGrad = seamSamples > 0 ? seamGradSum / seamSamples : 0;
+  const avgCenterGrad = centerSamples > 0 ? centerGradSum / centerSamples : 0;
+  const gridAlignmentScore =
+    avgSeamGrad > avgCenterGrad
+      ? (avgSeamGrad - avgCenterGrad) / (avgSeamGrad + avgCenterGrad + 18)
+      : 0;
+  const framingRatio = borderChecks > 0 ? borderFrameScore / borderChecks : 0.5;
+
+  return Math.max(
+    0,
+    Math.min(
+      1,
+      edgeRatio * 0.24 +
+        gridAlignmentScore * 0.34 +
+        uniformityScore * 0.16 +
+        framingRatio * 0.14 +
+        diagRatio * 0.06 +
+        contrastFactor * 0.06
+    )
+  );
 }
 
 /**
@@ -112,9 +257,9 @@ export function detectChessboardGrid(
   const minDim = Math.min(width, height);
   const candidates: BoardBounds[] = [];
 
-  // Coarse multi-scale grid search centered around typical handheld framing
-  const scales = [0.88, 0.8, 0.72, 0.64, 0.56];
-  const offsets = [-0.08, 0, 0.08];
+  // Multi-scale coarse grid search centered around typical handheld framing
+  const scales = [0.92, 0.86, 0.8, 0.74, 0.68, 0.62, 0.56];
+  const offsets = [-0.08, -0.04, 0, 0.04, 0.08];
 
   for (const scale of scales) {
     const size = Math.floor(minDim * scale);
@@ -137,14 +282,50 @@ export function detectChessboardGrid(
   let bestScore = 0;
 
   for (const candidate of candidates) {
-    const score = scoreCheckerboardRegion(gray, width, candidate);
+    const score = scoreCheckerboardRegion(gray, width, height, candidate);
     if (score > bestScore) {
       bestScore = score;
       bestBounds = candidate;
     }
   }
 
-  const detected = bestScore >= 0.56;
+  // Local coordinate & scale refinement to snap tightly to physical 8x8 square borders
+  for (const step of [3, 1]) {
+    let improved = true;
+    let iter = 0;
+    while (improved && iter < 15) {
+      improved = false;
+      iter++;
+      const neighbors: BoardBounds[] = [
+        { ...bestBounds, x: bestBounds.x - step },
+        { ...bestBounds, x: bestBounds.x + step },
+        { ...bestBounds, y: bestBounds.y - step },
+        { ...bestBounds, y: bestBounds.y + step },
+        { ...bestBounds, width: bestBounds.width - step * 2, height: bestBounds.height - step * 2, x: bestBounds.x + step, y: bestBounds.y + step },
+        { ...bestBounds, width: bestBounds.width + step * 2, height: bestBounds.height + step * 2, x: bestBounds.x - step, y: bestBounds.y - step },
+      ];
+      for (const cand of neighbors) {
+        if (
+          cand.width < 64 ||
+          cand.height < 64 ||
+          cand.x < 0 ||
+          cand.y < 0 ||
+          cand.x + cand.width > width ||
+          cand.y + cand.height > height
+        ) {
+          continue;
+        }
+        const score = scoreCheckerboardRegion(gray, width, height, cand);
+        if (score > bestScore + 0.002) {
+          bestScore = score;
+          bestBounds = cand;
+          improved = true;
+        }
+      }
+    }
+  }
+
+  const detected = bestScore >= 0.54;
   const ready = bestScore >= 0.62;
 
   return {

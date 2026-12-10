@@ -141,3 +141,58 @@ test('measures frame motion accurately between moving and static frames', () => 
   }
   assert.ok(computeFrameMotion(gray1, handFrame, bounds, width) > 15);
 });
+
+test('locks onto exact 8x8 boundaries on 240x180 frame and detects bishops, queens, knights, and castling', () => {
+  const width = 240;
+  const height = 180;
+  const boardSize = 144; // 0.80 * 180, matching LiveRecorder simulator geometry
+  const chess = createChessInstance();
+
+  const piecesFromChess = (): Record<string, 'w' | 'b'> => {
+    const map: Record<string, 'w' | 'b'> = {};
+    const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    const ranks = ['8', '7', '6', '5', '4', '3', '2', '1'];
+    chess.board().forEach((row, r) => {
+      row.forEach((cell, c) => {
+        if (cell) map[`${files[c]}${ranks[r]}`] = cell.color;
+      });
+    });
+    return map;
+  };
+
+  let prevRgba = renderSyntheticBoard(width, height, boardSize, piecesFromChess());
+  const detection = detectChessboardGrid(rgbaToGrayscale(prevRgba, width, height), width, height);
+  assert.equal(detection.ready, true);
+  assert.ok(Math.abs(detection.bounds.x - 48) <= 3, `Expected x near 48, got ${detection.bounds.x}`);
+  assert.ok(Math.abs(detection.bounds.y - 18) <= 3, `Expected y near 18, got ${detection.bounds.y}`);
+  assert.ok(Math.abs(detection.bounds.width - 144) <= 4, `Expected width near 144, got ${detection.bounds.width}`);
+
+  let prevSig = extractSquareSignatures(prevRgba, width, detection.bounds, false);
+
+  const sequence: Array<[string, string, string]> = [
+    ['e2', 'e4', 'e4'],
+    ['e7', 'e5', 'e5'],
+    ['f1', 'c4', 'Bc4'],
+    ['f8', 'c5', 'Bc5'],
+    ['d1', 'h5', 'Qh5'],
+    ['d8', 'f6', 'Qf6'],
+    ['g1', 'f3', 'Nf3'],
+    ['g8', 'e7', 'Ne7'],
+    ['e1', 'g1', 'O-O'],
+  ];
+
+  for (const [from, to, expectedSan] of sequence) {
+    const legal = getLegalMoveSignatures(chess);
+    const applied = chess.move({ from, to });
+    assert.ok(applied, `Expected legal move ${from}->${to}`);
+
+    const nextRgba = renderSyntheticBoard(width, height, boardSize, piecesFromChess());
+    const nextSig = extractSquareSignatures(nextRgba, width, detection.bounds, false);
+    const match = matchLegalMoveFromChanges(prevSig, nextSig, legal, 11);
+
+    assert.ok(match, `Failed to detect move ${expectedSan} (${from}->${to})`);
+    assert.equal(match.san, expectedSan);
+    prevSig = nextSig;
+  }
+});
+
