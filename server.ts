@@ -2,6 +2,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import {
+  containsSuspiciousUrlOrSpam,
+  isDisposableEmailDomain,
+  isWeakCommonPassword,
+  verifyProofOfWork,
+} from './src/utils/antispam.ts';
 
 interface StoredUser {
   id: string;
@@ -47,25 +53,120 @@ interface AuthenticatedRequest extends Request {
 const PORT = 3000;
 const DATA_DIR = path.resolve(process.cwd(), 'data');
 const STORE_PATH = path.join(DATA_DIR, 'chess_store.json');
+const SECRET_PATH = path.join(DATA_DIR, '.challenge_secret');
 const TOKEN_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const VALID_RESULTS = new Set(['1-0', '0-1', '1/2-1/2', '*']);
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const POW_PREFIX = '000';
+const CHALLENGE_TTL_MS = 15 * 60 * 1000;
+const MIN_FORM_FILL_MS = 2500;
 
-// Simple sliding-window rate limiter for auth endpoints
+const APP_VERSION = (() => {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf8')) as {
+      version?: string;
+    };
+    return pkg.version || '1.2.0';
+  } catch {
+    return '1.2.0';
+  }
+})();
+
+function getChallengeSecret(): string {
+  if (process.env.CHALLENGE_SECRET) {
+    return process.env.CHALLENGE_SECRET;
+  }
+  try {
+    if (!fs.existsSync(DATA_DIR)) {
+      fs.mkdirSync(DATA_DIR, { recursive: true });
+    }
+    if (fs.existsSync(SECRET_PATH)) {
+      const existing = fs.readFileSync(SECRET_PATH, 'utf8').trim();
+      if (existing.length >= 32) return existing;
+    }
+    const created = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SECRET_PATH, created, { mode: 0o600 });
+    return created;
+  } catch {
+    return crypto.createHash('sha256').update(`${STORE_PATH}|fallback_secret`).digest('hex');
+  }
+}
+
+const CHALLENGE_SECRET = getChallengeSecret();
+
+// Sliding-window rate limiters
 const authAttempts = new Map<string, number[]>();
-const AUTH_WINDOW_MS = 5 * 60 * 1000;
-const AUTH_MAX_ATTEMPTS = 40;
+const registerAttempts = new Map<string, number[]>();
+const registerDailyCreated = new Map<string, number[]>();
+const usedChallengeIds = new Map<string, number>();
 
-function checkAuthRateLimit(ip: string): boolean {
+function checkWindowLimit(map: Map<string, number[]>, key: string, windowMs: number, maxHits: number, record = true): boolean {
   const now = Date.now();
-  const recent = (authAttempts.get(ip) || []).filter((ts) => now - ts < AUTH_WINDOW_MS);
-  if (recent.length >= AUTH_MAX_ATTEMPTS) {
-    authAttempts.set(ip, recent);
+  const recent = (map.get(key) || []).filter((ts) => now - ts < windowMs);
+  if (recent.length >= maxHits) {
+    map.set(key, recent);
     return false;
   }
-  recent.push(now);
-  authAttempts.set(ip, recent);
+  if (record) {
+    recent.push(now);
+  }
+  map.set(key, recent);
   return true;
+}
+
+function checkAuthRateLimit(ip: string): boolean {
+  return checkWindowLimit(authAttempts, ip, 10 * 60 * 1000, 20);
+}
+
+interface ChallengePayload {
+  id: string;
+  nonce: string;
+  a: number;
+  b: number;
+  issuedAt: number;
+  exp: number;
+}
+
+function signChallengePayload(payload: ChallengePayload): string {
+  const encoded = Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url');
+  const sig = crypto.createHmac('sha256', CHALLENGE_SECRET).update(encoded).digest('hex');
+  return `${encoded}.${sig}`;
+}
+
+function verifyChallengeToken(token: string): ChallengePayload | null {
+  const dot = token.indexOf('.');
+  if (dot <= 0) return null;
+  const encoded = token.slice(0, dot);
+  const sigHex = token.slice(dot + 1);
+  if (!/^[a-f0-9]{64}$/i.test(sigHex)) return null;
+
+  const expectedHex = crypto.createHmac('sha256', CHALLENGE_SECRET).update(encoded).digest('hex');
+  const actualBuf = Buffer.from(sigHex, 'hex');
+  const expectedBuf = Buffer.from(expectedHex, 'hex');
+  if (actualBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(actualBuf, expectedBuf)) {
+    return null;
+  }
+
+  try {
+    const parsed = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as ChallengePayload;
+    if (
+      typeof parsed.id !== 'string' ||
+      typeof parsed.nonce !== 'string' ||
+      typeof parsed.a !== 'number' ||
+      typeof parsed.b !== 'number' ||
+      typeof parsed.issuedAt !== 'number' ||
+      typeof parsed.exp !== 'number'
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function nodeSha256Hex(input: string): string {
+  return crypto.createHash('sha256').update(input).digest('hex');
 }
 
 function hashPassword(password: string): string {
@@ -255,23 +356,122 @@ async function startServer() {
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'same-origin');
+    res.setHeader('X-App-Version', APP_VERSION);
     next();
   });
 
   app.use(express.json({ limit: '256kb' }));
 
   app.get('/api/health', (_req, res) => {
-    res.json({ ok: true });
+    res.json({ ok: true, version: APP_VERSION });
   });
 
-  app.post('/api/auth/register', (req, res) => {
+  app.get('/api/auth/challenge', (req, res) => {
     const ip = req.ip || 'unknown';
-    if (!checkAuthRateLimit(ip)) {
-      res.status(429).json({ error: 'Слишком много попыток. Повторите через несколько минут.' });
+    if (!checkWindowLimit(authAttempts, `challenge:${ip}`, 5 * 60 * 1000, 30)) {
+      res.status(429).json({ error: 'Слишком много запросов проверки. Подождите немного.' });
       return;
     }
 
-    const { name, email, password } = req.body ?? {};
+    const a = crypto.randomInt(2, 19);
+    const b = crypto.randomInt(2, 19);
+    const now = Date.now();
+    const nonce = crypto.randomBytes(12).toString('hex');
+    const payload: ChallengePayload = {
+      id: crypto.randomBytes(16).toString('hex'),
+      nonce,
+      a,
+      b,
+      issuedAt: now,
+      exp: now + CHALLENGE_TTL_MS,
+    };
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      challengeToken: signChallengePayload(payload),
+      nonce,
+      difficultyPrefix: POW_PREFIX,
+      question: `Сколько будет ${a} + ${b}?`,
+      minDelayMs: MIN_FORM_FILL_MS,
+    });
+  });
+
+  app.post('/api/auth/register', async (req, res) => {
+    const ip = req.ip || 'unknown';
+    if (!checkWindowLimit(registerAttempts, ip, 15 * 60 * 1000, 6)) {
+      res.status(429).json({ error: 'Превышен лимит попыток регистрации. Повторите через 15 минут.' });
+      return;
+    }
+    if (!checkWindowLimit(registerDailyCreated, ip, 24 * 60 * 60 * 1000, 4, false)) {
+      res.status(429).json({ error: 'Достигнут суточный лимит регистраций с вашего IP-адреса.' });
+      return;
+    }
+
+    const {
+      name,
+      email,
+      password,
+      website,
+      challengeToken,
+      captchaAnswer,
+      powSolution,
+    } = req.body ?? {};
+
+    // 1. Honeypot trap
+    if (typeof website === 'string' && website.trim() !== '') {
+      res.status(400).json({ error: 'Регистрация отклонена системой защиты от спама.' });
+      return;
+    }
+
+    // 2. Signed single-use challenge + timing check
+    if (typeof challengeToken !== 'string' || !challengeToken) {
+      res.status(400).json({ error: 'Отсутствует токен проверки от ботов. Обновите форму.' });
+      return;
+    }
+
+    const challenge = verifyChallengeToken(challengeToken);
+    const now = Date.now();
+    if (!challenge || now > challenge.exp) {
+      res.status(400).json({ error: 'Срок действия проверочного кода истёк. Запросите новый вопрос.' });
+      return;
+    }
+
+    for (const [cid, exp] of usedChallengeIds.entries()) {
+      if (exp <= now) usedChallengeIds.delete(cid);
+    }
+    if (usedChallengeIds.has(challenge.id)) {
+      res.status(400).json({ error: 'Проверочный код уже использован. Обновите вопрос.' });
+      return;
+    }
+
+    if (now - challenge.issuedAt < MIN_FORM_FILL_MS) {
+      res.status(400).json({ error: 'Форма отправлена слишком быстро. Подождите пару секунд и повторите попытку.' });
+      return;
+    }
+
+    // Consume token immediately to prevent replay/probing
+    usedChallengeIds.set(challenge.id, challenge.exp);
+
+    // 3. Human arithmetic verification
+    const answerStr = String(captchaAnswer ?? '').trim();
+    if (!/^\d{1,3}$/.test(answerStr) || Number(answerStr) !== challenge.a + challenge.b) {
+      res.status(400).json({ error: 'Неверный ответ на контрольный вопрос.' });
+      return;
+    }
+
+    // 4. Proof-of-Work verification
+    const powValid = await verifyProofOfWork(
+      challenge.nonce,
+      String(powSolution ?? ''),
+      POW_PREFIX,
+      nodeSha256Hex
+    );
+    if (!powValid) {
+      res.status(400).json({ error: 'Не пройдена криптографическая проверка браузера. Повторите попытку.' });
+      return;
+    }
+
+    // 5. Payload validation & spam content checks
     if (typeof name !== 'string' || typeof email !== 'string' || typeof password !== 'string') {
       res.status(400).json({ error: 'Некорректные данные формы.' });
       return;
@@ -284,12 +484,24 @@ async function startServer() {
       res.status(400).json({ error: 'Имя должно содержать от 2 до 60 символов.' });
       return;
     }
+    if (containsSuspiciousUrlOrSpam(cleanName)) {
+      res.status(400).json({ error: 'Имя не должно содержать ссылки, HTML-теги или рекламный спам.' });
+      return;
+    }
     if (!EMAIL_REGEX.test(cleanEmail) || cleanEmail.length > 120) {
       res.status(400).json({ error: 'Введите корректный адрес электронной почты.' });
       return;
     }
+    if (isDisposableEmailDomain(cleanEmail)) {
+      res.status(400).json({ error: 'Временные и одноразовые email-адреса запрещены для регистрации.' });
+      return;
+    }
     if (password.length < 8 || password.length > 128) {
       res.status(400).json({ error: 'Пароль должен содержать от 8 до 128 символов.' });
+      return;
+    }
+    if (isWeakCommonPassword(password)) {
+      res.status(400).json({ error: 'Выбран слишком простой пароль. Используйте более надёжную комбинацию.' });
       return;
     }
 
@@ -308,6 +520,7 @@ async function startServer() {
     };
 
     store.users.push(user);
+    checkWindowLimit(registerDailyCreated, ip, 24 * 60 * 60 * 1000, 4, true);
     const token = issueSession(store, user.id);
 
     res.status(201).json({ token, user: publicUser(user) });

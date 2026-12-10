@@ -8,4 +8,6 @@ return [
     'db_user' => 'YOUR_MYSQL_USER',
     'db_pass' => 'YOUR_MYSQL_PASSWORD',
     'token_ttl_seconds' => 604800, // 7 дней
+    // Необязательно: задайте случайную строку для подписи anti-spam задач
+    'challenge_secret' => '',
 ];

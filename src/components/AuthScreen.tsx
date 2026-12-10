@@ -1,8 +1,21 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { Camera, BatteryCharging, ExternalLink, ShieldCheck } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { Camera, BatteryCharging, ExternalLink, RefreshCw, ShieldCheck } from 'lucide-react';
 import authChessHero from '../assets/images/auth_chess_hero_1796884668202.jpg';
 import type { AuthUser } from '../types/chess';
-import { loginDemoUser, loginUser, registerUser } from '../utils/api';
+import {
+  fetchRegistrationChallenge,
+  loginDemoUser,
+  loginUser,
+  registerUser,
+  type RegistrationChallenge,
+} from '../utils/api';
+import {
+  containsSuspiciousUrlOrSpam,
+  isDisposableEmailDomain,
+  isWeakCommonPassword,
+  solveProofOfWork,
+} from '../utils/antispam';
+import { PWAInstallButton } from './PWAInstallButton';
 
 const IS_HOSTED_PHP = import.meta.env.VITE_PHP_API === 'true';
 
@@ -15,39 +28,111 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [honeypot, setHoneypot] = useState('');
+  const [captchaAnswer, setCaptchaAnswer] = useState('');
+  const [challenge, setChallenge] = useState<RegistrationChallenge | null>(null);
+  const [loadingChallenge, setLoadingChallenge] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const formCardRef = useRef<HTMLDivElement | null>(null);
+  const challengeLoadedAtRef = useRef<number>(0);
+
+  const loadChallenge = useCallback(async () => {
+    setLoadingChallenge(true);
+    try {
+      const next = await fetchRegistrationChallenge();
+      setChallenge(next);
+      setCaptchaAnswer('');
+      challengeLoadedAtRef.current = Date.now();
+    } catch (err) {
+      setChallenge(null);
+      setError(err instanceof Error ? err.message : 'Не удалось загрузить защиту от спама.');
+    } finally {
+      setLoadingChallenge(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (mode === 'register') {
+      loadChallenge();
+    }
+  }, [mode, loadChallenge]);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
 
     const trimmedEmail = email.trim();
+    const trimmedName = name.trim();
     if (!trimmedEmail || !password) {
       setError('Заполните адрес электронной почты и пароль.');
       return;
     }
 
-    if (mode === 'register' && name.trim().length < 2) {
-      setError('Укажите имя (минимум 2 символа).');
-      return;
-    }
-
-    if (password.length < 8) {
+    if (mode === 'register') {
+      if (trimmedName.length < 2) {
+        setError('Укажите имя (минимум 2 символа).');
+        return;
+      }
+      if (containsSuspiciousUrlOrSpam(trimmedName)) {
+        setError('Имя не должно содержать ссылки, символы @ или повторяющийся набор букв.');
+        return;
+      }
+      if (isDisposableEmailDomain(trimmedEmail)) {
+        setError('Временные и одноразовые email-адреса не допускаются.');
+        return;
+      }
+      if (password.length < 8) {
+        setError('Пароль должен содержать не менее 8 символов.');
+        return;
+      }
+      if (isWeakCommonPassword(password)) {
+        setError('Этот пароль слишком распространён. Придумайте более надёжный пароль.');
+        return;
+      }
+      if (!challenge) {
+        setError('Загружается проверочный вопрос. Повторите через секунду.');
+        loadChallenge();
+        return;
+      }
+      if (!captchaAnswer.trim()) {
+        setError('Ответьте на контрольный вопрос для защиты от спама.');
+        return;
+      }
+    } else if (password.length < 8) {
       setError('Пароль должен содержать не менее 8 символов.');
       return;
     }
 
     setSubmitting(true);
     try {
-      const res =
-        mode === 'register'
-          ? await registerUser({ name: name.trim(), email: trimmedEmail, password })
-          : await loginUser({ email: trimmedEmail, password });
-      onAuthenticated(res.token, res.user);
+      if (mode === 'register' && challenge) {
+        const minWait = challenge.minDelayMs ?? 2500;
+        const elapsed = Date.now() - challengeLoadedAtRef.current;
+        if (elapsed < minWait) {
+          await new Promise((resolve) => window.setTimeout(resolve, minWait - elapsed));
+        }
+
+        const powSolution = await solveProofOfWork(challenge.nonce, challenge.difficultyPrefix);
+        const res = await registerUser({
+          name: trimmedName,
+          email: trimmedEmail,
+          password,
+          website: honeypot,
+          challengeToken: challenge.challengeToken,
+          captchaAnswer: captchaAnswer.trim(),
+          powSolution,
+        });
+        onAuthenticated(res.token, res.user);
+      } else {
+        const res = await loginUser({ email: trimmedEmail, password });
+        onAuthenticated(res.token, res.user);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Не удалось выполнить вход.');
+      if (mode === 'register') {
+        loadChallenge();
+      }
     } finally {
       setSubmitting(false);
     }
@@ -211,6 +296,57 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   />
                 </div>
 
+                {mode === 'register' && (
+                  <>
+                    {/* Honeypot field hidden from human users & screen readers */}
+                    <div aria-hidden="true" className="sr-only">
+                      <label htmlFor="auth-website">Website</label>
+                      <input
+                        id="auth-website"
+                        name="website"
+                        type="text"
+                        tabIndex={-1}
+                        autoComplete="off"
+                        value={honeypot}
+                        onChange={(e) => setHoneypot(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="rounded-xl border border-stone-200 bg-stone-50 p-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="auth-captcha" className="text-sm font-medium text-stone-800">
+                          {loadingChallenge
+                            ? 'Загрузка проверки...'
+                            : challenge?.question || 'Защита от спама'}
+                        </label>
+                        <button
+                          type="button"
+                          onClick={loadChallenge}
+                          disabled={loadingChallenge || submitting}
+                          aria-label="Обновить контрольный вопрос"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-stone-200 bg-white text-stone-600 transition-colors hover:text-stone-950 disabled:opacity-50 cursor-pointer"
+                        >
+                          <RefreshCw className={`h-3.5 w-3.5 ${loadingChallenge ? 'animate-spin' : ''}`} aria-hidden="true" />
+                        </button>
+                      </div>
+                      <input
+                        id="auth-captcha"
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="off"
+                        value={captchaAnswer}
+                        onChange={(e) => setCaptchaAnswer(e.target.value)}
+                        placeholder="Введите число"
+                        required
+                        className="mt-2 min-h-[44px] w-full rounded-lg border border-stone-300 bg-white px-3.5 font-mono text-sm text-stone-900 outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                      />
+                      <p className="mt-1.5 text-xs text-stone-500">
+                        Защита от ботов, одноразовых почт и повторной отправки.
+                      </p>
+                    </div>
+                  </>
+                )}
+
                 {error && (
                   <div
                     role="alert"
@@ -223,7 +359,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                 <div className="flex flex-col gap-3 pt-1 sm:flex-row">
                   <button
                     type="submit"
-                    disabled={submitting}
+                    disabled={submitting || (mode === 'register' && loadingChallenge)}
                     className="min-h-[44px] flex-1 rounded-lg bg-[#14532D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#166534] disabled:opacity-60 whitespace-nowrap cursor-pointer"
                   >
                     {submitting
@@ -244,6 +380,10 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                   )}
                 </div>
               </form>
+            </div>
+
+            <div className="mt-4">
+              <PWAInstallButton variant="card" />
             </div>
           </section>
 

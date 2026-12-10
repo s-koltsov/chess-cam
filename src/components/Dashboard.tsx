@@ -3,6 +3,7 @@ import { ExternalLink, LogOut, Plus, Search, Video } from 'lucide-react';
 import type { AuthUser, GameResult, SavedGame } from '../types/chess';
 import { buildLichessImportUrl, formatDuration } from '../utils/chessEngine';
 import { GameDetailModal } from './GameDetailModal';
+import { PWAInstallButton } from './PWAInstallButton';
 
 const IS_HOSTED_PHP = import.meta.env.VITE_PHP_API === 'true';
 
@@ -113,6 +114,7 @@ export function Dashboard({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
+            <PWAInstallButton variant="button" />
             {!IS_HOSTED_PHP && (
               <button
                 type="button"

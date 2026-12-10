@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#14532D" />
+  <rect x="44" y="44" width="424" height="424" rx="84" stroke="#86EFAC" stroke-opacity="0.24" stroke-width="6" />
+  <!-- Camera viewfinder corners -->
+  <path d="M124 164V132C124 127.582 127.582 124 132 124H164" stroke="#ECFDF5" stroke-width="18" stroke-linecap="round" />
+  <path d="M388 164V132C388 127.582 384.418 124 380 124H348" stroke="#ECFDF5" stroke-width="18" stroke-linecap="round" />
+  <path d="M124 348V380C124 384.418 127.582 388 132 388H164" stroke="#ECFDF5" stroke-width="18" stroke-linecap="round" />
+  <path d="M388 348V380C388 384.418 384.418 388 380 388H348" stroke="#ECFDF5" stroke-width="18" stroke-linecap="round" />
+  <!-- Stylized Chess King / Crown + Board Base -->
+  <path d="M256 132V172M236 152H276" stroke="#86EFAC" stroke-width="20" stroke-linecap="round" />
+  <path d="M192 332H320L302 222C312 212 316 196 306 184C294 170 276 176 268 188H244C236 176 218 170 206 184C196 196 200 212 210 222L192 332Z" fill="#F7F7F5" />
+  <rect x="172" y="346" width="168" height="28" rx="10" fill="#86EFAC" />
+</svg>

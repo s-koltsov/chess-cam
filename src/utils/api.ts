@@ -34,10 +34,29 @@ async function apiFetch<T>(
   return data as T;
 }
 
+export interface RegistrationChallenge {
+  challengeToken: string;
+  nonce: string;
+  difficultyPrefix: string;
+  question: string;
+  minDelayMs: number;
+}
+
+export async function fetchRegistrationChallenge(): Promise<RegistrationChallenge> {
+  return apiFetch<RegistrationChallenge>('/api/auth/challenge', {
+    method: 'GET',
+    cache: 'no-store',
+  });
+}
+
 export async function registerUser(payload: {
   name: string;
   email: string;
   password: string;
+  website: string;
+  challengeToken: string;
+  captchaAnswer: string;
+  powSolution: string;
 }): Promise<{ token: string; user: AuthUser }> {
   return apiFetch('/api/auth/register', {
     method: 'POST',

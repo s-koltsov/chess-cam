@@ -35,3 +35,18 @@ CREATE TABLE IF NOT EXISTS games (
   INDEX idx_games_user_created (user_id, created_at DESC),
   CONSTRAINT fk_games_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS rate_limits (
+  rate_key VARCHAR(96) NOT NULL PRIMARY KEY,
+  attempts INT UNSIGNED NOT NULL DEFAULT 0,
+  window_start DATETIME NOT NULL,
+  blocked_until DATETIME NULL,
+  INDEX idx_rate_limits_window (window_start)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS used_challenges (
+  challenge_id CHAR(32) NOT NULL PRIMARY KEY,
+  expires_at DATETIME NOT NULL,
+  INDEX idx_used_challenges_exp (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+

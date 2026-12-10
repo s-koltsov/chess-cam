@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { AuthScreen } from './components/AuthScreen';
 import { Dashboard } from './components/Dashboard';
 import { LiveRecorder } from './components/LiveRecorder';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { PhpDeployView } from './components/PhpDeployView';
 import type { AuthUser, SavedGame } from './types/chess';
 import { deleteGame, fetchGames, logoutUser } from './utils/api';
@@ -64,34 +65,31 @@ export default function App() {
     setGames((prev) => prev.filter((g) => g.id !== gameId));
   };
 
-  if (!token || !user) {
-    return <AuthScreen onAuthenticated={handleAuthenticated} />;
-  }
-
-  if (view === 'record') {
-    return (
-      <LiveRecorder
-        token={token}
-        user={user}
-        onBack={() => setView('dashboard')}
-        onSaved={handleGameSaved}
-      />
-    );
-  }
-
-  if (!IS_HOSTED_PHP && view === 'deploy') {
-    return <PhpDeployView onBack={() => setView('dashboard')} />;
-  }
-
   return (
-    <Dashboard
-      user={user}
-      games={games}
-      loadingGames={loadingGames}
-      onStartNewGame={() => setView('record')}
-      onOpenPhpDeploy={() => setView('deploy')}
-      onLogout={handleLogout}
-      onDeleteGame={handleDeleteGame}
-    />
+    <>
+      <OfflineIndicator />
+      {!token || !user ? (
+        <AuthScreen onAuthenticated={handleAuthenticated} />
+      ) : view === 'record' ? (
+        <LiveRecorder
+          token={token}
+          user={user}
+          onBack={() => setView('dashboard')}
+          onSaved={handleGameSaved}
+        />
+      ) : !IS_HOSTED_PHP && view === 'deploy' ? (
+        <PhpDeployView onBack={() => setView('dashboard')} />
+      ) : (
+        <Dashboard
+          user={user}
+          games={games}
+          loadingGames={loadingGames}
+          onStartNewGame={() => setView('record')}
+          onOpenPhpDeploy={() => setView('deploy')}
+          onLogout={handleLogout}
+          onDeleteGame={handleDeleteGame}
+        />
+      )}
+    </>
   );
 }
