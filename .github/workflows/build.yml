@@ -13,16 +13,16 @@ jobs:
       - name: Скачивание кода из репозитория
         uses: actions/checkout@v4
 
-      - name: Настройка Node.js
-        uses: actions/setup-node@v4
+      - name: Настройка Bun
+        uses: oven-sh/setup-bun@v2
         with:
-          node-version: '22'
+          bun-version: latest
 
       - name: Установка зависимостей
-        run: npm install
+        run: bun install
 
       - name: Сборка фронтенда для PHP
-        run: npm run build:php
+        run: bun run build:php
 
       - name: Упаковка папки dist в архив
         uses: actions/upload-artifact@v4
