@@ -1,8 +1,10 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Camera, BatteryCharging, ExternalLink, ShieldCheck } from 'lucide-react';
 import authChessHero from '../assets/images/auth_chess_hero_1796884668202.jpg';
 import type { AuthUser } from '../types/chess';
 import { loginDemoUser, loginUser, registerUser } from '../utils/api';
+
+const IS_HOSTED_PHP = import.meta.env.VITE_PHP_API === 'true';
 
 interface AuthScreenProps {
   onAuthenticated: (token: string, user: AuthUser) => void;
@@ -15,6 +17,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const formCardRef = useRef<HTMLDivElement | null>(null);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -76,18 +79,38 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           <a href="#power" className="hover:text-stone-950 transition-colors whitespace-nowrap shrink-0">
             Энергосбережение
           </a>
-          <a href="#hosting" className="hover:text-stone-950 transition-colors whitespace-nowrap shrink-0">
-            PHP и MySQL
-          </a>
+          {IS_HOSTED_PHP ? (
+            <a href="#export" className="hover:text-stone-950 transition-colors whitespace-nowrap shrink-0">
+              Экспорт в Lichess
+            </a>
+          ) : (
+            <a href="#hosting" className="hover:text-stone-950 transition-colors whitespace-nowrap shrink-0">
+              PHP и MySQL
+            </a>
+          )}
         </nav>
-        <button
-          type="button"
-          onClick={handleDemoLogin}
-          disabled={submitting}
-          className="min-h-[44px] rounded-lg bg-[#14532D] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#166534] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
-        >
-          Демо-вход
-        </button>
+        {IS_HOSTED_PHP ? (
+          <button
+            type="button"
+            onClick={() => {
+              setMode('register');
+              setError(null);
+              formCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }}
+            className="min-h-[44px] rounded-lg bg-[#14532D] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#166534] whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Регистрация
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleDemoLogin}
+            disabled={submitting}
+            className="min-h-[44px] rounded-lg bg-[#14532D] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#166534] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            Демо-вход
+          </button>
+        )}
       </header>
 
       <main className="mx-auto max-w-6xl px-6 py-10 lg:py-16">
@@ -105,7 +128,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
               </p>
             </div>
 
-            <div className="mt-8 rounded-2xl border border-stone-200 bg-white p-6 sm:p-8">
+            <div ref={formCardRef} className="mt-8 rounded-2xl border border-stone-200 bg-white p-6 sm:p-8">
               <div className="flex items-center gap-1 rounded-lg bg-stone-100 p-1">
                 <button
                   type="button"
@@ -209,14 +232,16 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
                       ? 'Войти в личный кабинет'
                       : 'Создать аккаунт'}
                   </button>
-                  <button
-                    type="button"
-                    onClick={handleDemoLogin}
-                    disabled={submitting}
-                    className="min-h-[44px] rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-800 transition-colors hover:bg-stone-50 disabled:opacity-60 whitespace-nowrap cursor-pointer"
-                  >
-                    Открыть демо-кабинет
-                  </button>
+                  {!IS_HOSTED_PHP && (
+                    <button
+                      type="button"
+                      onClick={handleDemoLogin}
+                      disabled={submitting}
+                      className="min-h-[44px] rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-800 transition-colors hover:bg-stone-50 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                    >
+                      Открыть демо-кабинет
+                    </button>
+                  )}
                 </div>
               </form>
             </div>
@@ -270,7 +295,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             </p>
           </div>
 
-          <div className="space-y-2">
+          <div id="export" className="space-y-2">
             <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-white text-emerald-800">
               <ExternalLink className="h-4 w-4" aria-hidden="true" />
             </div>
@@ -280,15 +305,27 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
             </p>
           </div>
 
-          <div id="hosting" className="space-y-2">
-            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-white text-emerald-800">
-              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+          {IS_HOSTED_PHP ? (
+            <div className="space-y-2">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-white text-emerald-800">
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <h2 className="text-base font-semibold text-stone-950">Личный архив партий</h2>
+              <p className="text-sm leading-relaxed text-stone-600">
+                Надёжное хранение сыгранных партий в личном кабинете с поиском, пошаговым разбором и выгрузкой PGN.
+              </p>
             </div>
-            <h2 className="text-base font-semibold text-stone-950">Готово для PHP и MySQL</h2>
-            <p className="text-sm leading-relaxed text-stone-600">
-              Защищённый серверный API с хешированием паролей, подготовленными SQL-запросами и готовой схемой базы.
-            </p>
-          </div>
+          ) : (
+            <div id="hosting" className="space-y-2">
+              <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-white text-emerald-800">
+                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+              </div>
+              <h2 className="text-base font-semibold text-stone-950">Готово для PHP и MySQL</h2>
+              <p className="text-sm leading-relaxed text-stone-600">
+                Защищённый серверный API с хешированием паролей, подготовленными SQL-запросами и готовой схемой базы.
+              </p>
+            </div>
+          )}
         </section>
       </main>
     </div>

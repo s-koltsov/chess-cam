@@ -4,6 +4,8 @@ import type { AuthUser, GameResult, SavedGame } from '../types/chess';
 import { buildLichessImportUrl, formatDuration } from '../utils/chessEngine';
 import { GameDetailModal } from './GameDetailModal';
 
+const IS_HOSTED_PHP = import.meta.env.VITE_PHP_API === 'true';
+
 interface DashboardProps {
   user: AuthUser;
   games: SavedGame[];
@@ -76,13 +78,15 @@ export function Dashboard({
             >
               Запись с камеры
             </button>
-            <button
-              type="button"
-              onClick={onOpenPhpDeploy}
-              className="hover:text-stone-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Хостинг PHP + MySQL
-            </button>
+            {!IS_HOSTED_PHP && (
+              <button
+                type="button"
+                onClick={onOpenPhpDeploy}
+                className="hover:text-stone-950 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                Хостинг PHP + MySQL
+              </button>
+            )}
           </nav>
 
           <button
@@ -109,13 +113,15 @@ export function Dashboard({
           </div>
 
           <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={onOpenPhpDeploy}
-              className="min-h-[44px] rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50 md:hidden whitespace-nowrap cursor-pointer"
-            >
-              PHP + MySQL
-            </button>
+            {!IS_HOSTED_PHP && (
+              <button
+                type="button"
+                onClick={onOpenPhpDeploy}
+                className="min-h-[44px] rounded-lg border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 hover:bg-stone-50 md:hidden whitespace-nowrap cursor-pointer"
+              >
+                PHP + MySQL
+              </button>
+            )}
             <button
               type="button"
               onClick={onStartNewGame}

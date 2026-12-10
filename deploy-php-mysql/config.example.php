@@ -8,5 +8,4 @@ return [
     'db_user' => 'YOUR_MYSQL_USER',
     'db_pass' => 'YOUR_MYSQL_PASSWORD',
     'token_ttl_seconds' => 604800, // 7 дней
-    'enable_demo_login' => false,  // Включите true только для тестового стенда
 ];

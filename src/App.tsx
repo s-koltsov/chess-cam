@@ -6,6 +6,8 @@ import { PhpDeployView } from './components/PhpDeployView';
 import type { AuthUser, SavedGame } from './types/chess';
 import { deleteGame, fetchGames, logoutUser } from './utils/api';
 
+const IS_HOSTED_PHP = import.meta.env.VITE_PHP_API === 'true';
+
 type AppView = 'dashboard' | 'record' | 'deploy';
 
 export default function App() {
@@ -77,7 +79,7 @@ export default function App() {
     );
   }
 
-  if (view === 'deploy') {
+  if (!IS_HOSTED_PHP && view === 'deploy') {
     return <PhpDeployView onBack={() => setView('dashboard')} />;
   }
 

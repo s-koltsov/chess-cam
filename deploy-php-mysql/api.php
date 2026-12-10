@@ -184,20 +184,6 @@ if ($route === 'auth/login' && $method === 'POST') {
     ]);
 }
 
-if ($route === 'auth/demo' && $method === 'POST') {
-    if (empty($config['enable_demo_login'])) {
-        respond(403, ['error' => 'Демо-вход отключён в настройках продакшн-сервера.']);
-    }
-    $stmt = $pdo->prepare('SELECT id, name, email, created_at FROM users WHERE is_demo = 1 LIMIT 1');
-    $stmt->execute();
-    $demoUser = $stmt->fetch();
-    if (!$demoUser) {
-        respond(404, ['error' => 'Демо-пользователь не настроен в базе.']);
-    }
-    $token = issueToken($pdo, $demoUser['id'], $ttl);
-    respond(200, ['token' => $token, 'user' => $demoUser]);
-}
-
 if ($route === 'auth/logout' && $method === 'POST') {
     $auth = requireAuth($pdo);
     $del = $pdo->prepare('DELETE FROM auth_tokens WHERE token_hash = ?');
