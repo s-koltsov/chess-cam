@@ -1,0 +1,295 @@
+import { useState, type FormEvent } from 'react';
+import { Camera, BatteryCharging, ExternalLink, ShieldCheck } from 'lucide-react';
+import type { AuthUser } from '../types/chess';
+import { loginDemoUser, loginUser, registerUser } from '../utils/api';
+
+interface AuthScreenProps {
+  onAuthenticated: (token: string, user: AuthUser) => void;
+}
+
+export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
+  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+
+    const trimmedEmail = email.trim();
+    if (!trimmedEmail || !password) {
+      setError('Заполните адрес электронной почты и пароль.');
+      return;
+    }
+
+    if (mode === 'register' && name.trim().length < 2) {
+      setError('Укажите имя (минимум 2 символа).');
+      return;
+    }
+
+    if (password.length < 8) {
+      setError('Пароль должен содержать не менее 8 символов.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res =
+        mode === 'register'
+          ? await registerUser({ name: name.trim(), email: trimmedEmail, password })
+          : await loginUser({ email: trimmedEmail, password });
+      onAuthenticated(res.token, res.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Не удалось выполнить вход.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDemoLogin = async () => {
+    setError(null);
+    setSubmitting(true);
+    try {
+      const res = await loginDemoUser();
+      onAuthenticated(res.token, res.user);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ошибка входа в демо-аккаунт.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#F7F7F5] text-stone-900">
+      <header className="mx-auto flex max-w-6xl items-center justify-between gap-8 border-b border-stone-200 px-6 py-4">
+        <span className="font-display text-xl font-bold tracking-tight text-stone-950 whitespace-nowrap shrink-0">
+          ШахКамера
+        </span>
+        <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-stone-600">
+          <a href="#capabilities" className="hover:text-stone-950 transition-colors whitespace-nowrap shrink-0">
+            Возможности
+          </a>
+          <a href="#power" className="hover:text-stone-950 transition-colors whitespace-nowrap shrink-0">
+            Энергосбережение
+          </a>
+          <a href="#hosting" className="hover:text-stone-950 transition-colors whitespace-nowrap shrink-0">
+            PHP и MySQL
+          </a>
+        </nav>
+        <button
+          type="button"
+          onClick={handleDemoLogin}
+          disabled={submitting}
+          className="min-h-[44px] rounded-lg bg-[#14532D] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[#166534] disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+        >
+          Демо-вход
+        </button>
+      </header>
+
+      <main className="mx-auto max-w-6xl px-6 py-10 lg:py-16">
+        <div className="grid grid-cols-1 items-stretch gap-10 lg:grid-cols-12">
+          <section className="flex flex-col justify-between lg:col-span-6">
+            <div>
+              <p className="text-xs font-medium tracking-wide text-emerald-800">
+                Компьютерное зрение · Запись PGN · Экспорт в Lichess
+              </p>
+              <h1 className="mt-3 max-w-xl font-display text-3xl font-bold tracking-tight text-stone-950 sm:text-4xl [text-wrap:balance]">
+                Запись живых шахматных партий через камеру телефона
+              </h1>
+              <p className="mt-4 max-w-lg text-base leading-relaxed text-stone-600">
+                Наведите камеру на доску — приложение автоматически определит границы 8×8, сообщит о готовности и переведёт каждый ход в нотацию PGN для анализа на Lichess.
+              </p>
+            </div>
+
+            <div className="mt-8 rounded-2xl border border-stone-200 bg-white p-6 sm:p-8">
+              <div className="flex items-center gap-1 rounded-lg bg-stone-100 p-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('login');
+                    setError(null);
+                  }}
+                  className={`min-h-[40px] flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    mode === 'login'
+                      ? 'bg-white text-stone-950 shadow-sm'
+                      : 'text-stone-600 hover:text-stone-950'
+                  }`}
+                >
+                  Вход в кабинет
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode('register');
+                    setError(null);
+                  }}
+                  className={`min-h-[40px] flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                    mode === 'register'
+                      ? 'bg-white text-stone-950 shadow-sm'
+                      : 'text-stone-600 hover:text-stone-950'
+                  }`}
+                >
+                  Регистрация
+                </button>
+              </div>
+
+              <form onSubmit={handleSubmit} className="mt-6 space-y-4" noValidate>
+                {mode === 'register' && (
+                  <div>
+                    <label htmlFor="auth-name" className="block text-sm font-medium text-stone-800">
+                      Имя игрока
+                    </label>
+                    <input
+                      id="auth-name"
+                      type="text"
+                      autoComplete="name"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      placeholder="Например, Михаил Ботвинник"
+                      required
+                      className="mt-1.5 min-h-[44px] w-full rounded-lg border border-stone-300 bg-white px-3.5 text-sm text-stone-900 outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label htmlFor="auth-email" className="block text-sm font-medium text-stone-800">
+                    Электронная почта
+                  </label>
+                  <input
+                    id="auth-email"
+                    type="email"
+                    autoComplete="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="player@example.com"
+                    required
+                    className="mt-1.5 min-h-[44px] w-full rounded-lg border border-stone-300 bg-white px-3.5 text-sm text-stone-900 outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="auth-password" className="block text-sm font-medium text-stone-800">
+                    Пароль
+                  </label>
+                  <input
+                    id="auth-password"
+                    type="password"
+                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Минимум 8 символов"
+                    required
+                    className="mt-1.5 min-h-[44px] w-full rounded-lg border border-stone-300 bg-white px-3.5 text-sm text-stone-900 outline-none focus:border-emerald-700 focus:ring-2 focus:ring-emerald-700/20"
+                  />
+                </div>
+
+                {error && (
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-800"
+                  >
+                    {error}
+                  </div>
+                )}
+
+                <div className="flex flex-col gap-3 pt-1 sm:flex-row">
+                  <button
+                    type="submit"
+                    disabled={submitting}
+                    className="min-h-[44px] flex-1 rounded-lg bg-[#14532D] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#166534] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                  >
+                    {submitting
+                      ? 'Проверка...'
+                      : mode === 'login'
+                      ? 'Войти в личный кабинет'
+                      : 'Создать аккаунт'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDemoLogin}
+                    disabled={submitting}
+                    className="min-h-[44px] rounded-lg border border-stone-300 bg-white px-4 py-2.5 text-sm font-medium text-stone-800 transition-colors hover:bg-stone-50 disabled:opacity-60 whitespace-nowrap cursor-pointer"
+                  >
+                    Открыть демо-кабинет
+                  </button>
+                </div>
+              </form>
+            </div>
+          </section>
+
+          <section className="lg:col-span-6">
+            <div className="relative h-72 overflow-hidden rounded-2xl border border-stone-200 bg-stone-900 sm:h-96 lg:h-full lg:min-h-[540px]">
+              <img
+                src="/src/assets/images/auth_chess_hero_1796884668202.jpg"
+                alt="Турнирная деревянная шахматная доска с часами и бланком записи"
+                referrerPolicy="no-referrer"
+                className="h-full w-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent" />
+              <div className="absolute inset-x-0 bottom-0 p-6 sm:p-8 text-white">
+                <p className="text-xs font-medium text-emerald-300">
+                  Автоматическая калибровка 8×8
+                </p>
+                <p className="mt-1.5 text-lg font-semibold leading-snug">
+                  Живая фиксация ходов без ручного бланка и переключения вкладок
+                </p>
+                <p className="mt-2 text-sm text-stone-200">
+                  Обработка кадров работает локально в браузере телефона, снижает нагрузку на процессор и удерживает экран от засыпания.
+                </p>
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <section
+          id="capabilities"
+          className="mt-14 grid grid-cols-1 gap-6 border-t border-stone-200 pt-10 sm:grid-cols-2 lg:grid-cols-4"
+        >
+          <div id="vision" className="space-y-2">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-white text-emerald-800">
+              <Camera className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <h2 className="text-base font-semibold text-stone-950">Машинное зрение доски</h2>
+            <p className="text-sm leading-relaxed text-stone-600">
+              Определение сетки 8×8 перед началом партии и фильтрация движения руки игрока до стабилизации позиции.
+            </p>
+          </div>
+
+          <div id="power" className="space-y-2">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-white text-emerald-800">
+              <BatteryCharging className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <h2 className="text-base font-semibold text-stone-950">Экономия заряда и Wake Lock</h2>
+            <p className="text-sm leading-relaxed text-stone-600">
+              Профиль Эко 1.5 Гц, разрешение 480p, затемнение OLED-фона и удержание экрана телефона активным.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-white text-emerald-800">
+              <ExternalLink className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <h2 className="text-base font-semibold text-stone-950">Экспорт в Lichess</h2>
+            <p className="text-sm leading-relaxed text-stone-600">
+              Проверка легальности ходов по правилам ФИДЕ, стандартный PGN и открытие партии в Lichess в один клик.
+            </p>
+          </div>
+
+          <div id="hosting" className="space-y-2">
+            <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-white text-emerald-800">
+              <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            </div>
+            <h2 className="text-base font-semibold text-stone-950">Готово для PHP и MySQL</h2>
+            <p className="text-sm leading-relaxed text-stone-600">
+              Защищённый серверный API с хешированием паролей, подготовленными SQL-запросами и готовой схемой базы.
+            </p>
+          </div>
+        </section>
+      </main>
+    </div>
+  );
+}

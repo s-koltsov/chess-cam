@@ -1,0 +1,18 @@
+RewriteEngine On
+
+# Передача заголовка Authorization в PHP на виртуальном хостинге Apache/CGI
+RewriteCond %{HTTP:Authorization} .
+RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+
+# Блокировка прямого доступа к конфигурации и SQL-файлам
+<FilesMatch "^(config\.php|config\.example\.php|schema\.sql|README\.md)$">
+  Require all denied
+</FilesMatch>
+
+# Отдача существующих файлов напрямую
+RewriteCond %{REQUEST_FILENAME} -f [OR]
+RewriteCond %{REQUEST_FILENAME} -d
+RewriteRule ^ - [L]
+
+# SPA fallback на index.html
+RewriteRule ^ index.html [L]

@@ -1,0 +1,6 @@
+{
+  "name": "ШахКамера",
+  "description": "Веб-приложение для распознавания живых шахматных партий через камеру в реальном времени с личным кабинетом, историей партий и экспортом в Lichess.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
