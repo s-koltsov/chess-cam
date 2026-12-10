@@ -1,0 +1,35 @@
+name: Build ShahKamera Frontend
+
+on:
+  # Запуск при отправке изменений в основную ветку
+  push:
+    branches: [ main, master ]
+  # Возможность запустить сборку вручную из вкладки Actions
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Скачивание кода из репозитория
+        uses: actions/checkout@v4
+
+      - name: Настройка Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Установка зависимостей
+        run: npm ci || npm install
+
+      - name: Сборка фронтенда для PHP
+        run: npm run build:php
+
+      - name: Упаковка папки dist в архив
+        uses: actions/upload-artifact@v4
+        with:
+          name: shahkamera-dist
+          path: dist/
+          retention-days: 7
