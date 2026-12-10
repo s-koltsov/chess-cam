@@ -1,10 +1,8 @@
 name: Build ShahKamera Frontend
 
 on:
-  # Запуск при отправке изменений в основную ветку
   push:
     branches: [ main, master ]
-  # Возможность запустить сборку вручную из вкладки Actions
   workflow_dispatch:
 
 jobs:
@@ -19,10 +17,9 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '22'
-          cache: 'npm'
 
       - name: Установка зависимостей
-        run: npm ci || npm install
+        run: npm install
 
       - name: Сборка фронтенда для PHP
         run: npm run build:php
