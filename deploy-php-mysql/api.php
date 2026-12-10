@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const POW_PREFIX = '000';
 const CHALLENGE_TTL_SECONDS = 900;
 const MIN_FORM_FILL_MS = 2500;

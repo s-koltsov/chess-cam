@@ -1,13 +1,13 @@
 {
   "name": "react-example",
   "private": true,
-  "version": "1.2.0",
+  "version": "1.2.1",
   "type": "module",
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
-    "build": "vite build",
-    "build:php": "VITE_PHP_API=true vite build",
+    "build": "NODE_ENV=production vite build",
+    "build:php": "NODE_ENV=production VITE_PHP_API=true vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"

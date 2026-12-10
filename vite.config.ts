@@ -17,6 +17,7 @@ export default defineConfig(({command}) => {
     base: pwaBase,
     define: {
       __APP_VERSION__: JSON.stringify(appVersion),
+      __IS_BUILD__: JSON.stringify(command === 'build'),
     },
     build: {
       rollupOptions: {
@@ -32,6 +33,8 @@ export default defineConfig(({command}) => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
+        injectRegister: false,
+        filename: `sw-v${appVersion}.js`,
         includeAssets: [],
         manifest: {
           id: pwaBase,
@@ -73,9 +76,20 @@ export default defineConfig(({command}) => {
           skipWaiting: true,
           navigateFallback: null,
           ignoreURLParametersMatching: [/^v$/],
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
-          globIgnores: ['**/aistudio/**', 'src/assets/**'],
+          globPatterns: ['**/*.{js,css,ico,png,svg,jpg,woff,woff2}'],
+          globIgnores: ['**/index.html', '**/aistudio/**', 'src/assets/**'],
           runtimeCaching: [
+            {
+              urlPattern: ({ request }) => request.mode === 'navigate',
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'html-navigation-cache',
+                networkTimeoutSeconds: 3,
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /api\.php|\/api\//i,
               handler: 'NetworkOnly',

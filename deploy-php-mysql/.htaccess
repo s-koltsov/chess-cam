@@ -11,7 +11,7 @@ RewriteRule .* - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
 
 # Управление кэшированием для исключения конфликтов версий при обновлении
 <IfModule mod_headers.c>
-  <FilesMatch "^(index\.html|sw\.js|registerSW\.js|manifest\.webmanifest|api\.php)$">
+  <FilesMatch "^(index\.html|sw(-v[0-9]+\.[0-9]+\.[0-9]+)?\.js|registerSW\.js|manifest\.webmanifest|api\.php)$">
     Header set Cache-Control "no-cache, no-store, must-revalidate"
     Header set Pragma "no-cache"
     Header set Expires "0"
