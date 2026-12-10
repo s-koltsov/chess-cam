@@ -4,7 +4,7 @@ const USE_PHP_API = import.meta.env.VITE_PHP_API === 'true';
 
 function resolveEndpoint(route: string): string {
   if (USE_PHP_API) {
-    return `/api.php?route=${encodeURIComponent(route.replace(/^\/api\//, ''))}`;
+    return `./api.php?route=${encodeURIComponent(route.replace(/^\/api\//, ''))}`;
   }
   return route;
 }

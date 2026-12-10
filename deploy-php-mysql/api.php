@@ -32,6 +32,14 @@ try {
     exit;
 }
 
+function strLenUtf8(string $s): int {
+    return function_exists('mb_strlen') ? mb_strlen($s, 'UTF-8') : strlen($s);
+}
+
+function subStrUtf8(string $s, int $start, int $len): string {
+    return function_exists('mb_substr') ? mb_substr($s, $start, $len, 'UTF-8') : substr($s, $start, $len);
+}
+
 function respond(int $status, array $payload): void {
     http_response_code($status);
     echo json_encode($payload, JSON_UNESCAPED_UNICODE);
@@ -112,7 +120,7 @@ if ($route === 'auth/register' && $method === 'POST') {
     $email = strtolower(trim((string) ($body['email'] ?? '')));
     $password = (string) ($body['password'] ?? '');
 
-    if (mb_strlen($name) < 2 || mb_strlen($name) > 60) {
+    if (strLenUtf8($name) < 2 || strLenUtf8($name) > 60) {
         respond(400, ['error' => 'Имя должно содержать от 2 до 60 символов.']);
     }
     if (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 120) {
@@ -250,9 +258,9 @@ if ($route === 'games' && $method === 'POST') {
     $stmt->execute([
         $gameId,
         $auth['user']['id'],
-        mb_substr($title, 0, 140),
-        mb_substr($white, 0, 80),
-        mb_substr($black, 0, 80),
+        subStrUtf8($title, 0, 140),
+        subStrUtf8($white, 0, 80),
+        subStrUtf8($black, 0, 80),
         $result,
         substr($pgn, 0, 32768),
         substr($finalFen, 0, 120),
@@ -266,9 +274,9 @@ if ($route === 'games' && $method === 'POST') {
         'game' => [
             'id' => $gameId,
             'userId' => $auth['user']['id'],
-            'title' => mb_substr($title, 0, 140),
-            'whitePlayer' => mb_substr($white, 0, 80),
-            'blackPlayer' => mb_substr($black, 0, 80),
+            'title' => subStrUtf8($title, 0, 140),
+            'whitePlayer' => subStrUtf8($white, 0, 80),
+            'blackPlayer' => subStrUtf8($black, 0, 80),
             'result' => $result,
             'pgn' => substr($pgn, 0, 32768),
             'finalFen' => substr($finalFen, 0, 120),

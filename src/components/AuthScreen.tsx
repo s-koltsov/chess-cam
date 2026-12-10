@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Camera, BatteryCharging, ExternalLink, ShieldCheck } from 'lucide-react';
+import authChessHero from '../assets/images/auth_chess_hero_1796884668202.jpg';
 import type { AuthUser } from '../types/chess';
 import { loginDemoUser, loginUser, registerUser } from '../utils/api';
 
@@ -224,7 +225,7 @@ export function AuthScreen({ onAuthenticated }: AuthScreenProps) {
           <section className="lg:col-span-6">
             <div className="relative h-72 overflow-hidden rounded-2xl border border-stone-200 bg-stone-900 sm:h-96 lg:h-full lg:min-h-[540px]">
               <img
-                src="/src/assets/images/auth_chess_hero_1796884668202.jpg"
+                src={authChessHero}
                 alt="Турнирная деревянная шахматная доска с часами и бланком записи"
                 referrerPolicy="no-referrer"
                 className="h-full w-full object-cover"
