@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import type { BoardQuad } from '../types/chess';
 import { createChessInstance, getLegalMoveSignatures } from './chessEngine';
 import {
   computeFrameMotion,
+  computeUnitSquareHomography,
   detectChessboardGrid,
   extractSquareSignatures,
   matchLegalMoveFromChanges,
@@ -195,4 +197,132 @@ test('locks onto exact 8x8 boundaries on 240x180 frame and detects bishops, quee
     prevSig = nextSig;
   }
 });
+
+function renderPerspectiveBoard(
+  width: number,
+  height: number,
+  quad: BoardQuad,
+  pieces: Record<string, 'w' | 'b'>
+): Uint8ClampedArray {
+  const rgba = new Uint8ClampedArray(width * height * 4);
+  const hm = computeUnitSquareHomography(quad)!;
+  const { a, b, c, d, e, f, g, h } = hm;
+  // Adjugate of 3x3 homography matrix for exact inverse pixel->unit mapping
+  const A = e - f * h;
+  const B = c * h - b;
+  const C = b * f - c * e;
+  const D = f * g - d;
+  const E = a - c * g;
+  const F = c * d - a * f;
+  const G = d * h - e * g;
+  const H = b * g - a * h;
+  const I = a * e - b * d;
+
+  const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+  const ranks = ['8', '7', '6', '5', '4', '3', '2', '1'];
+
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const idx = (y * width + x) * 4;
+      const w = G * x + H * y + I;
+      const u = (A * x + B * y + C) / w;
+      const v = (D * x + E * y + F) / w;
+
+      let r = 42;
+      let gCol = 54;
+      let bCol = 32;
+
+      if (u >= 0 && u < 1 && v >= 0 && v < 1) {
+        const col = Math.min(7, Math.floor(u * 8));
+        const row = Math.min(7, Math.floor(v * 8));
+        const isLight = (row + col) % 2 === 0;
+        r = isLight ? 232 : 124;
+        gCol = isLight ? 213 : 84;
+        bCol = isLight ? 181 : 52;
+
+        const sq = `${files[col]}${ranks[row]}`;
+        const piece = pieces[sq];
+        if (piece) {
+          const fu = u * 8 - (col + 0.5);
+          const fv = v * 8 - (row + 0.5);
+          if (Math.hypot(fu, fv) <= 0.32) {
+            r = piece === 'w' ? 250 : 28;
+            gCol = piece === 'w' ? 246 : 25;
+            bCol = piece === 'w' ? 238 : 23;
+          }
+        }
+      } else if (u >= -0.05 && u <= 1.05 && v >= -0.05 && v <= 1.05) {
+        // Dark wooden frame border around the 8x8 grid
+        r = 30;
+        gCol = 24;
+        bCol = 20;
+      }
+
+      rgba[idx] = r;
+      rgba[idx + 1] = gCol;
+      rgba[idx + 2] = bCol;
+      rgba[idx + 3] = 255;
+    }
+  }
+  return rgba;
+}
+
+test('detects oblique 4-corner perspective trapezoid and records angled moves via homography', () => {
+  const width = 240;
+  const height = 180;
+  const trueQuad: BoardQuad = {
+    tl: { x: 64, y: 24 },
+    tr: { x: 186, y: 36 },
+    br: { x: 170, y: 158 },
+    bl: { x: 38, y: 132 },
+  };
+  const chess = createChessInstance();
+
+  const piecesFromChess = (): Record<string, 'w' | 'b'> => {
+    const map: Record<string, 'w' | 'b'> = {};
+    const files = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    const ranks = ['8', '7', '6', '5', '4', '3', '2', '1'];
+    chess.board().forEach((row, r) => {
+      row.forEach((cell, c) => {
+        if (cell) map[`${files[c]}${ranks[r]}`] = cell.color;
+      });
+    });
+    return map;
+  };
+
+  const prevRgba = renderPerspectiveBoard(width, height, trueQuad, piecesFromChess());
+  const detection = detectChessboardGrid(
+    rgbaToGrayscale(prevRgba, width, height),
+    width,
+    height,
+    prevRgba
+  );
+  assert.equal(detection.ready, true, `Expected trapezoid ready, got score=${detection.confidence}`);
+
+  // All 4 detected corners should match the physical trapezoid within ~5px
+  for (const key of ['tl', 'tr', 'br', 'bl'] as const) {
+    const dist = Math.hypot(detection.quad[key].x - trueQuad[key].x, detection.quad[key].y - trueQuad[key].y);
+    assert.ok(dist <= 5.5, `Corner ${key} off by ${dist.toFixed(1)}px`);
+  }
+
+  let prevSig = extractSquareSignatures(prevRgba, width, detection.bounds, false);
+
+  for (const [from, to, expectedSan] of [
+    ['e2', 'e4', 'e4'],
+    ['e7', 'e5', 'e5'],
+    ['f1', 'c4', 'Bc4'],
+    ['f8', 'c5', 'Bc5'],
+    ['d1', 'h5', 'Qh5'],
+  ] as const) {
+    const legal = getLegalMoveSignatures(chess);
+    chess.move({ from, to });
+    const nextRgba = renderPerspectiveBoard(width, height, trueQuad, piecesFromChess());
+    const nextSig = extractSquareSignatures(nextRgba, width, detection.bounds, false);
+    const match = matchLegalMoveFromChanges(prevSig, nextSig, legal, 11);
+    assert.ok(match, `Failed to detect angled move ${expectedSan}`);
+    assert.equal(match.san, expectedSan);
+    prevSig = nextSig;
+  }
+});
+
 

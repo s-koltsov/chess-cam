@@ -38,11 +38,24 @@ export interface SavedGame {
   createdAt: string;
 }
 
+export interface Point2D {
+  x: number;
+  y: number;
+}
+
+export interface BoardQuad {
+  tl: Point2D;
+  tr: Point2D;
+  br: Point2D;
+  bl: Point2D;
+}
+
 export interface BoardBounds {
   x: number;
   y: number;
   width: number;
   height: number;
+  quad?: BoardQuad;
 }
 
 export interface BoardDetectionResult {
@@ -50,6 +63,7 @@ export interface BoardDetectionResult {
   ready: boolean;
   confidence: number;
   bounds: BoardBounds;
+  quad: BoardQuad;
   message: string;
 }
 

@@ -3,7 +3,9 @@ import {
   ArrowLeft,
   BatteryCharging,
   Camera,
+  Check,
   CheckCircle2,
+  Crosshair,
   Download,
   ExternalLink,
   Eye,
@@ -13,6 +15,7 @@ import {
   Play,
   RefreshCw,
   RotateCcw,
+  RotateCw,
   Save,
   Smartphone,
   Video,
@@ -23,6 +26,7 @@ import { useWakeLock } from '../hooks/useWakeLock';
 import type {
   AuthUser,
   BoardBounds,
+  BoardQuad,
   CameraSourceMode,
   GameResult,
   MoveRecord,
@@ -43,10 +47,16 @@ import {
 } from '../utils/chessEngine';
 import {
   computeFrameMotion,
+  computeUnitSquareHomography,
   detectChessboardGrid,
   extractSquareSignatures,
+  isConvexQuad,
   matchLegalMoveFromChanges,
+  projectUnitPoint,
+  quadBoundingBox,
+  rectToQuad,
   rgbaToGrayscale,
+  rotateQuad90,
 } from '../utils/vision';
 import { ChessBoardView } from './ChessBoardView';
 
@@ -69,6 +79,24 @@ const SIM_PIECE_TEXT: Record<string, string> = {
 const ANALYSIS_W = 240;
 const ANALYSIS_H = 180;
 
+function drawMediaContain(
+  ctx: CanvasRenderingContext2D,
+  video: HTMLVideoElement,
+  targetW: number,
+  targetH: number
+) {
+  const vw = video.videoWidth || targetW;
+  const vh = video.videoHeight || targetH;
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(0, 0, targetW, targetH);
+  const scale = Math.min(targetW / vw, targetH / vh);
+  const dw = vw * scale;
+  const dh = vh * scale;
+  const dx = (targetW - dw) / 2;
+  const dy = (targetH - dh) / 2;
+  ctx.drawImage(video, dx, dy, dw, dh);
+}
+
 export function LiveRecorder({ token, user, onBack, onSaved }: LiveRecorderProps) {
   const [sourceMode, setSourceMode] = useState<CameraSourceMode>('hardware');
   const [cameraError, setCameraError] = useState<string | null>(null);
@@ -80,9 +108,11 @@ export function LiveRecorder({ token, user, onBack, onSaved }: LiveRecorderProps
 
   const [boardReady, setBoardReady] = useState(false);
   const [boardConfidence, setBoardConfidence] = useState(0);
-  const [statusMessage, setStatusMessage] = useState('Поиск шахматной доски · Наведите камеру сверху');
+  const [statusMessage, setStatusMessage] = useState('Поиск трапеции доски (4 угла) · Держите всю доску в кадре');
   const [handMoving, setHandMoving] = useState(false);
   const [detectedBounds, setDetectedBounds] = useState<BoardBounds | null>(null);
+  const [editingCorners, setEditingCorners] = useState(false);
+  const [manualQuad, setManualQuad] = useState<BoardQuad | null>(null);
 
   const [moves, setMoves] = useState<MoveRecord[]>([]);
   const [currentFen, setCurrentFen] = useState(() => new Chess().fen());
@@ -102,6 +132,7 @@ export function LiveRecorder({ token, user, onBack, onSaved }: LiveRecorderProps
   const overlayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const analysisCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const draggingCornerRef = useRef<keyof BoardQuad | null>(null);
 
   const chessRef = useRef<Chess>(new Chess());
   const simChessRef = useRef<Chess>(new Chess());
@@ -271,7 +302,7 @@ export function LiveRecorder({ token, user, onBack, onSaved }: LiveRecorderProps
     }
   }, [sourceMode, simFen, flipped, simSelectedSquare]);
 
-  // Draw CV detection bounding box overlay on top of camera/simulator
+  // Draw CV perspective trapezoid overlay on top of camera/simulator
   useEffect(() => {
     const overlay = overlayCanvasRef.current;
     if (!overlay) return;
@@ -279,53 +310,254 @@ export function LiveRecorder({ token, user, onBack, onSaved }: LiveRecorderProps
     if (!ctx) return;
 
     ctx.clearRect(0, 0, overlay.width, overlay.height);
-    if (!detectedBounds) return;
+    const activeQuad = editingCorners
+      ? manualQuad
+      : detectedBounds?.quad ?? (detectedBounds ? rectToQuad(detectedBounds) : null);
+    if (!activeQuad) return;
 
     const sx = overlay.width / ANALYSIS_W;
     const sy = overlay.height / ANALYSIS_H;
-    const bx = detectedBounds.x * sx;
-    const by = detectedBounds.y * sy;
-    const bw = detectedBounds.width * sx;
-    const bh = detectedBounds.height * sy;
+    const quadPx: BoardQuad = {
+      tl: { x: activeQuad.tl.x * sx, y: activeQuad.tl.y * sy },
+      tr: { x: activeQuad.tr.x * sx, y: activeQuad.tr.y * sy },
+      br: { x: activeQuad.br.x * sx, y: activeQuad.br.y * sy },
+      bl: { x: activeQuad.bl.x * sx, y: activeQuad.bl.y * sy },
+    };
 
-    ctx.strokeStyle = boardReady ? '#22C55E' : '#F59E0B';
+    const strokeColor = editingCorners ? '#38BDF8' : boardReady ? '#22C55E' : '#F59E0B';
+    ctx.strokeStyle = strokeColor;
     ctx.lineWidth = 2.5;
-    ctx.strokeRect(bx, by, bw, bh);
+    ctx.beginPath();
+    ctx.moveTo(quadPx.tl.x, quadPx.tl.y);
+    ctx.lineTo(quadPx.tr.x, quadPx.tr.y);
+    ctx.lineTo(quadPx.br.x, quadPx.br.y);
+    ctx.lineTo(quadPx.bl.x, quadPx.bl.y);
+    ctx.closePath();
+    ctx.stroke();
 
-    // Subtle 8x8 calibration grid lines when board is locked
-    if (boardReady) {
-      ctx.strokeStyle = 'rgba(34, 197, 94, 0.28)';
-      ctx.lineWidth = 1;
+    // Warped 8x8 projective perspective grid lines inside the trapezoid
+    const hm = computeUnitSquareHomography(quadPx);
+    if (hm && (boardReady || editingCorners)) {
+      ctx.strokeStyle = editingCorners
+        ? 'rgba(56, 189, 248, 0.42)'
+        : 'rgba(34, 197, 94, 0.35)';
+      ctx.lineWidth = 1.25;
       for (let i = 1; i < 8; i++) {
-        const gx = bx + (bw * i) / 8;
-        const gy = by + (bh * i) / 8;
+        const u = i / 8;
+        const tPt = projectUnitPoint(hm, u, 0);
+        const bPt = projectUnitPoint(hm, u, 1);
         ctx.beginPath();
-        ctx.moveTo(gx, by);
-        ctx.lineTo(gx, by + bh);
+        ctx.moveTo(tPt.x, tPt.y);
+        ctx.lineTo(bPt.x, bPt.y);
         ctx.stroke();
 
+        const lPt = projectUnitPoint(hm, 0, u);
+        const rPt = projectUnitPoint(hm, 1, u);
         ctx.beginPath();
-        ctx.moveTo(bx, gy);
-        ctx.lineTo(bx + bw, gy);
+        ctx.moveTo(lPt.x, lPt.y);
+        ctx.lineTo(rPt.x, rPt.y);
         ctx.stroke();
       }
     }
-  }, [detectedBounds, boardReady]);
+
+    // Subtle side indicators (White vs Black ranks) when locked or calibrating corners
+    if (boardReady || editingCorners) {
+      const topMid = {
+        x: (quadPx.tl.x + quadPx.tr.x) / 2,
+        y: (quadPx.tl.y + quadPx.tr.y) / 2,
+      };
+      const botMid = {
+        x: (quadPx.bl.x + quadPx.br.x) / 2,
+        y: (quadPx.bl.y + quadPx.br.y) / 2,
+      };
+      ctx.font = 'bold 11px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const drawBadge = (pt: { x: number; y: number }, text: string, bg: string, fg: string) => {
+        const tw = ctx.measureText(text).width + 10;
+        ctx.fillStyle = bg;
+        ctx.beginPath();
+        ctx.roundRect(pt.x - tw / 2, pt.y - 9, tw, 18, 4);
+        ctx.fill();
+        ctx.fillStyle = fg;
+        ctx.fillText(text, pt.x, pt.y + 0.5);
+      };
+      drawBadge(
+        topMid,
+        flipped ? 'Белые (1)' : 'Чёрные (8)',
+        'rgba(15, 23, 42, 0.86)',
+        '#E2E8F0'
+      );
+      drawBadge(
+        botMid,
+        flipped ? 'Чёрные (8)' : 'Белые (1)',
+        'rgba(20, 83, 45, 0.9)',
+        '#ECFDF5'
+      );
+    }
+
+    // Draggable 4-corner handles when editing trapezoid manually
+    if (editingCorners) {
+      const corners: Array<{ key: keyof BoardQuad; label: string }> = [
+        { key: 'tl', label: flipped ? 'h1' : 'a8' },
+        { key: 'tr', label: flipped ? 'a1' : 'h8' },
+        { key: 'br', label: flipped ? 'a8' : 'h1' },
+        { key: 'bl', label: flipped ? 'h8' : 'a1' },
+      ];
+      for (const item of corners) {
+        const pt = quadPx[item.key];
+        ctx.beginPath();
+        ctx.arc(pt.x, pt.y, 12, 0, Math.PI * 2);
+        ctx.fillStyle = '#0EA5E9';
+        ctx.fill();
+        ctx.lineWidth = 2.5;
+        ctx.strokeStyle = '#FFFFFF';
+        ctx.stroke();
+
+        ctx.fillStyle = '#FFFFFF';
+        ctx.font = 'bold 10px "JetBrains Mono", monospace';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(item.label, pt.x, pt.y + 0.5);
+      }
+    }
+  }, [detectedBounds, boardReady, editingCorners, manualQuad, flipped]);
 
   const recalibrateBoard = useCallback(() => {
     lockedBoundsRef.current = null;
     baselineRef.current = null;
     prevGrayRef.current = null;
     lockStreakRef.current = 0;
+    setEditingCorners(false);
+    setManualQuad(null);
     setBoardReady(false);
     setBoardConfidence(0);
     setDetectedBounds(null);
-    setStatusMessage('Калибровка сброшена · Поиск шахматной доски...');
+    setStatusMessage('Калибровка сброшена · Поиск трапеции доски (4 угла)...');
   }, []);
+
+  const handleToggleCornerEditor = () => {
+    if (!editingCorners) {
+      const seedQuad: BoardQuad =
+        lockedBoundsRef.current?.quad ??
+        detectedBounds?.quad ??
+        rectToQuad({
+          x: Math.floor(ANALYSIS_W * 0.18),
+          y: Math.floor(ANALYSIS_H * 0.1),
+          width: Math.floor(ANALYSIS_W * 0.64),
+          height: Math.floor(ANALYSIS_H * 0.8),
+        });
+      setManualQuad({
+        tl: { ...seedQuad.tl },
+        tr: { ...seedQuad.tr },
+        br: { ...seedQuad.br },
+        bl: { ...seedQuad.bl },
+      });
+      setEditingCorners(true);
+      setStatusMessage('Перетащите 4 угла на углы игрового поля доски');
+      return;
+    }
+
+    if (manualQuad && isConvexQuad(manualQuad, 900)) {
+      const nextBounds = quadBoundingBox(manualQuad);
+      lockedBoundsRef.current = nextBounds;
+      setDetectedBounds(nextBounds);
+      baselineRef.current = null;
+      prevGrayRef.current = null;
+      setBoardReady(true);
+      setBoardConfidence(100);
+      setEditingCorners(false);
+      setStatusMessage('Трапеция зафиксирована вручную · Приложение готово к записи');
+    } else {
+      setStatusMessage('Углы должны образовывать выпуклую трапецию без пересечений');
+    }
+  };
+
+  const handleRotateQuad90 = () => {
+    const baseQuad =
+      manualQuad ??
+      lockedBoundsRef.current?.quad ??
+      detectedBounds?.quad ??
+      (detectedBounds ? rectToQuad(detectedBounds) : null);
+    if (!baseQuad) return;
+    const rotated = rotateQuad90(baseQuad, 1);
+    const nextBounds = quadBoundingBox(rotated);
+    if (editingCorners) {
+      setManualQuad(rotated);
+    }
+    if (lockedBoundsRef.current) {
+      lockedBoundsRef.current = nextBounds;
+    }
+    setDetectedBounds(nextBounds);
+    baselineRef.current = null;
+    setStatusMessage('Ориентация доски повёрнута на 90°');
+  };
+
+  const clientToAnalysisCoords = (clientX: number, clientY: number): { x: number; y: number } | null => {
+    const overlay = overlayCanvasRef.current;
+    if (!overlay) return null;
+    const rect = overlay.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    const scale = Math.min(rect.width / overlay.width, rect.height / overlay.height);
+    const drawnW = overlay.width * scale;
+    const drawnH = overlay.height * scale;
+    const offX = rect.left + (rect.width - drawnW) / 2;
+    const offY = rect.top + (rect.height - drawnH) / 2;
+    const ax = ((clientX - offX) / drawnW) * ANALYSIS_W;
+    const ay = ((clientY - offY) / drawnH) * ANALYSIS_H;
+    return {
+      x: Math.max(0, Math.min(ANALYSIS_W, ax)),
+      y: Math.max(0, Math.min(ANALYSIS_H, ay)),
+    };
+  };
+
+  const handleOverlayPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (!editingCorners || !manualQuad) return;
+    const pt = clientToAnalysisCoords(e.clientX, e.clientY);
+    if (!pt) return;
+    const keys: Array<keyof BoardQuad> = ['tl', 'tr', 'br', 'bl'];
+    let bestKey: keyof BoardQuad | null = null;
+    let bestDist = 26;
+    for (const k of keys) {
+      const d = Math.hypot(manualQuad[k].x - pt.x, manualQuad[k].y - pt.y);
+      if (d < bestDist) {
+        bestDist = d;
+        bestKey = k;
+      }
+    }
+    if (bestKey) {
+      draggingCornerRef.current = bestKey;
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+  };
+
+  const handleOverlayPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const activeKey = draggingCornerRef.current;
+    if (!editingCorners || !activeKey || !manualQuad) return;
+    const pt = clientToAnalysisCoords(e.clientX, e.clientY);
+    if (!pt) return;
+    setManualQuad((prev) =>
+      prev
+        ? {
+            ...prev,
+            [activeKey]: pt,
+          }
+        : prev
+    );
+  };
+
+  const handleOverlayPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (draggingCornerRef.current) {
+      draggingCornerRef.current = null;
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    }
+  };
 
   // Main throttled Computer Vision pipeline (battery-optimized!)
   useEffect(() => {
-    if (paused || isPageHidden) return;
+    if (paused || isPageHidden || editingCorners) return;
 
     if (!analysisCanvasRef.current) {
       const c = document.createElement('canvas');
@@ -343,7 +575,7 @@ export function LiveRecorder({ token, user, onBack, onSaved }: LiveRecorderProps
       if (sourceMode === 'hardware') {
         const video = videoRef.current;
         if (!video || video.readyState < 2) return;
-        ctx.drawImage(video, 0, 0, ANALYSIS_W, ANALYSIS_H);
+        drawMediaContain(ctx, video, ANALYSIS_W, ANALYSIS_H);
       } else {
         const simCanvas = simCanvasRef.current;
         if (!simCanvas) return;
@@ -354,7 +586,7 @@ export function LiveRecorder({ token, user, onBack, onSaved }: LiveRecorderProps
       const gray = rgbaToGrayscale(imageData.data, ANALYSIS_W, ANALYSIS_H);
 
       if (!lockedBoundsRef.current) {
-        const detection = detectChessboardGrid(gray, ANALYSIS_W, ANALYSIS_H);
+        const detection = detectChessboardGrid(gray, ANALYSIS_W, ANALYSIS_H, imageData.data);
         setDetectedBounds(detection.bounds);
         setBoardConfidence(Math.round(detection.confidence * 100));
 
@@ -370,9 +602,9 @@ export function LiveRecorder({ token, user, onBack, onSaved }: LiveRecorderProps
             );
             prevGrayRef.current = gray;
             setBoardReady(true);
-            setStatusMessage('Доска определена · Приложение готово к записи');
+            setStatusMessage('Трапеция доски определена · Приложение готово к записи');
           } else {
-            setStatusMessage('Проверка геометрии доски...');
+            setStatusMessage('Проверка трапеции доски...');
           }
         } else {
           lockStreakRef.current = 0;
@@ -423,7 +655,7 @@ export function LiveRecorder({ token, user, onBack, onSaved }: LiveRecorderProps
           setStatusMessage(`Распознан ход: ${recorded.moveNumber}.${recorded.color === 'b' ? '..' : ''} ${recorded.san}`);
         }
       } else {
-        setStatusMessage('Доска определена · Приложение готово к записи');
+        setStatusMessage('Трапеция доски определена · Приложение готово к записи');
       }
     };
 
@@ -435,7 +667,7 @@ export function LiveRecorder({ token, user, onBack, onSaved }: LiveRecorderProps
       window.clearTimeout(initialTimer);
       window.clearInterval(interval);
     };
-  }, [sourceMode, paused, isPageHidden, flipped, powerConfig.analysisIntervalMs]);
+  }, [sourceMode, paused, isPageHidden, flipped, editingCorners, powerConfig.analysisIntervalMs]);
 
   // Interactive Simulator click handler (plays physical move on the virtual camera feed)
   const handleSimulatorCanvasClick = (clientX: number, clientY: number) => {
@@ -731,7 +963,7 @@ export function LiveRecorder({ token, user, onBack, onSaved }: LiveRecorderProps
                   ref={videoRef}
                   playsInline
                   muted
-                  className={`h-full w-full object-cover ${sourceMode === 'hardware' ? 'block' : 'hidden'}`}
+                  className={`h-full w-full object-contain ${sourceMode === 'hardware' ? 'block' : 'hidden'}`}
                 />
                 <canvas
                   ref={simCanvasRef}
@@ -747,7 +979,13 @@ export function LiveRecorder({ token, user, onBack, onSaved }: LiveRecorderProps
                   ref={overlayCanvasRef}
                   width={480}
                   height={360}
-                  className="pointer-events-none absolute inset-0 h-full w-full object-contain"
+                  onPointerDown={handleOverlayPointerDown}
+                  onPointerMove={handleOverlayPointerMove}
+                  onPointerUp={handleOverlayPointerUp}
+                  onPointerCancel={handleOverlayPointerUp}
+                  className={`absolute inset-0 h-full w-full object-contain ${
+                    editingCorners ? 'pointer-events-auto cursor-grab touch-none' : 'pointer-events-none'
+                  }`}
                 />
               </div>
 
@@ -768,6 +1006,27 @@ export function LiveRecorder({ token, user, onBack, onSaved }: LiveRecorderProps
                   >
                     <RefreshCw className="h-4 w-4" />
                     Перекалибровать
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleToggleCornerEditor}
+                    className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-3.5 text-xs font-medium whitespace-nowrap cursor-pointer ${
+                      editingCorners
+                        ? 'border-sky-500 bg-sky-950/70 text-sky-200 hover:bg-sky-900/70'
+                        : 'border-stone-700 bg-stone-900 text-stone-200 hover:bg-stone-800'
+                    }`}
+                  >
+                    {editingCorners ? <Check className="h-4 w-4" /> : <Crosshair className="h-4 w-4" />}
+                    {editingCorners ? 'Применить 4 угла' : 'Настроить углы'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRotateQuad90}
+                    title="Повернуть трапецию доски на 90 градусов"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-stone-700 bg-stone-900 px-3 text-xs font-medium text-stone-200 hover:bg-stone-800 whitespace-nowrap cursor-pointer"
+                  >
+                    <RotateCw className="h-4 w-4" />
+                    90°
                   </button>
                   <button
                     type="button"
